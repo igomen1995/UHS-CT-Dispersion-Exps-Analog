@@ -453,6 +453,97 @@ for ds = ds17b
     saveFigBoth(fig, exportPath, fn17b, closeAfterSave)
 end
 
+%% 1e) Profiles of the section-8f frames with the width (C = 0.4 / 0.6 crossings) AND the front position (C = 0.5)
+% Same frames and profiles as 1d (rotPos = rsRot +/- rsTol, front centre at zD in rsZD), drawn to show how
+% the width and the front position are measured on the averaged profile:
+%   - dashed lines at C = 0.4 and 0.6; filled dots where the profile crosses them (front-anchored,
+%     levelCrossings, as profileWidth); the distance between the two dots is W_40-60 = z(C=0.4) - z(C=0.6)
+%   - dotted line at C = 0.5; diamond (curve colour) + vertical dotted line at the front position z_D,50 = the
+%     C = 0.5 crossing (steepest down-crossing of the 5-slice movmedian profile, as profileWidth z50_cross;
+%     the same column zDFrontProfC50 used for the front centre, its velocity and the frame selection)
+% Several frames of one experiment: light (early) -> dark (late), as 1d.
+% Prints / saves per frame: z_D,50 (here and stored), the two crossings and W.
+% frame settings rsRot, rsTol, rsZD, rsPair, rsVar: SETTINGS (same frame as the 8f-8h bars)
+ds1e    = "conc";              % data sources (as section 8f), e.g. dataSources for both
+trim1e  = 0.02;                % fraction of the core ignored at each end (as profileWidth)
+fs1e    = 16;
+tagW1e  = sprintf('%02d_%02d', round(100*rsPair));
+
+for ds = ds1e
+    fig = figure('Position',[100 100 950 650], 'NumberTitle','off', 'Name', ...
+        sprintf('Profiles at theta = %d deg, centre zD %.1f-%.1f: width C = %.1f-%.1f and front position C = 0.5 (%s%s)', ...
+        rsRot, rsZD, rsPair, ds, rsVar));
+    ax = axes(fig);  hold(ax,'on')
+    h = gobjects(0);  rows1e = {};  Ci = 0;  Cj = 1;
+    for i = 1:nExp
+        Tk = klAllFrames(expCTDataAll{i}, filedataExpAll{i}, hasPost(i), ds, rsVar, rsPair);
+        if isempty(Tk), continue, end
+        Ts = sortrows(Tk(rotZDsel(Tk, rsRot, rsTol, rsZD), :), 'tDtotal');
+        if isempty(Ts), continue, end
+        vars = expCTDataAll{i}.varsAll.(ds);
+        fd   = filedataExpAll{i};
+        Ci = fd.C1init/100;  Cj = fd.C1j/100;
+        nF = height(Ts);
+        for q = 1:nF
+            l    = Ts.frame(q);
+            prof = cellRow(vars.C1Profile, l);  if iscell(prof), prof = prof{1}; end
+            zD = prof.zDimLess(:);  C = prof.("CVert" + rsVar)(:);
+            Lcm = max(prof.zVertcm);
+
+            cq = expCol(i,:);                                % one frame: experiment colour
+            if nF > 1                                        % several: light (early) -> dark (late)
+                f  = (q - 1)/(nF - 1);
+                cq = (1 - f)*(0.3 + 0.7*expCol(i,:)) + f*(0.6*expCol(i,:));
+            end
+            h(end+1) = plot(ax, zD, C, '-', 'LineWidth',2.5, 'Color',cq, 'DisplayName', ...
+                sprintf('%s, t_D = %.2f, \\theta = %.0f°', expName(i), Ts.tDtotal(q), Ts.rotPos_deg(q))); %#ok<SAGROW>
+
+            % width: C = 0.4 / 0.6 crossings, searched outward from the C = 0.5 crossing
+            zc = levelCrossings(zD, C, Ci, Cj, rsPair, trim1e);      % [z(lower) z(upper)] in zD
+            Cl = Ci + (Cj - Ci)*rsPair;  ok = isfinite(zc);
+            scatter(ax, zc(ok), Cl(ok), 90, cq, 'filled', 'MarkerEdgeColor','k', ...
+                'LineWidth',0.8, 'HandleVisibility','off')
+
+            % front position: the C = 0.5 crossing (same search: lower level = 0.5 -> the crossing itself)
+            z5 = levelCrossings(zD, C, Ci, Cj, [0.5 0.5], trim1e);  z50 = z5(1);
+            C50 = Ci + (Cj - Ci)*0.5;
+            if isfinite(z50)
+                plot(ax, [z50 z50], [0 C50], ':', 'Color',cq, 'LineWidth',2, 'HandleVisibility','off')
+                scatter(ax, z50, C50, 140, 'd', 'MarkerEdgeColor','k', 'MarkerFaceColor',cq, ...
+                    'LineWidth',1.8, 'HandleVisibility','off')
+            end
+
+            rows1e{end+1,1} = table(expName(i), l, Ts.rotPos_deg(q), Ts.tDtotal(q), Ts.tauD(q), ...
+                z50, Ts.zD_center_C50(q), zc(1), zc(2), zc(1) - zc(2), (zc(1) - zc(2))*Lcm, ...
+                Ts.("W_prof_" + tagW1e + "_cm")(q), ...
+                'VariableNames', ["experiment","frame","rotPos_deg","tD","tD_res", ...
+                "zD50_plot","zD50_stored", "zD_C" + round(100*rsPair(1)), "zD_C" + round(100*rsPair(2)), ...
+                "W_zD","W_cm_plot","W_prof_cm"]); %#ok<SAGROW>
+        end
+    end
+    if isempty(h)
+        close(fig);  warning('1e: no frame at theta = %g deg with the centre in zD [%.2f %.2f] (%s)', rsRot, rsZD, ds);
+        continue
+    end
+    yline(ax, Ci + (Cj - Ci)*rsPair, '--k', 'LineWidth',1.2, 'HandleVisibility','off');
+    yline(ax, Ci + (Cj - Ci)*0.5,    ':k',  'LineWidth',1.2, 'HandleVisibility','off');
+    % legend keys for the markers
+    hK(1) = scatter(ax, NaN, NaN, 90, [0.5 0.5 0.5], 'filled', 'MarkerEdgeColor','k', 'DisplayName', ...
+        sprintf('C = %.1f / %.1f crossings (W_{%d-%d})', rsPair, round(100*rsPair)));
+    hK(2) = scatter(ax, NaN, NaN, 140, 'd', 'MarkerEdgeColor','k', 'MarkerFaceColor',[0.5 0.5 0.5], 'LineWidth',1.8, ...
+        'DisplayName','front position z_{D,50} (C_1 = 0.5)');
+    xlabel(ax, 'z_D [-]', 'FontSize',fs1e);  ylabel(ax, 'C_1 [-]', 'FontSize',fs1e)
+    xlim(ax, [0 1]);  ylim(ax, [0 1.02]);  set(ax, 'FontSize',fs1e);  grid(ax,'on');  box(ax,'on')
+    legend(ax, [h hK], 'Location','northeast', 'FontSize',fs1e-2, 'Interpreter','tex')
+
+    T1e = vertcat(rows1e{:});
+    fprintf(['\n1e) Profiles at theta = %g deg, centre zD %.2f-%.2f, %s%s: front position (C_1 = 0.5) and ' ...
+             'C = %.1f / %.1f crossings:\n'], rsRot, rsZD, ds, rsVar, rsPair);
+    disp(T1e)
+    fn1e = sprintf('CT_profile_rot%d_zD%02d_%02d_W%s_front_%s%s', rsRot, round(100*rsZD), tagW1e, ds, rsVar);
+    writetable(T1e, fullfile(exportPath, fn1e + ".xlsx"));
+    saveFigBoth(fig, exportPath, fn1e, closeAfterSave)
+end
 %% 2) Z profiles at a range of tD targets (all experiments, one figure per tD)
 
 tD_target = 0.5:0.1:1.2;
