@@ -4851,6 +4851,126 @@ for i = 1:nExp
     close(fig)
 end
 
+%% Front velocity at the K_L frame (theta = rsRot): C = 0.5 front now and ~1 min later, absolute arrows
+% One tile per experiment, same layout as "Front velocity field by fixed angle", but:
+%   - frame 1 = the frame used for the K_L at theta = rsRot (as main_CTplots rotZDsel: rotPos = rsRot +/- rsTol,
+%     front centre in rsZD, the one closest to the middle of rsZD; centre = zDFrontProfC50<rsVar> from the
+%     <Key>_postproc.mat next to <Key>.mat, fallback zDFront50 of <Key>.mat)
+%   - frame 2 = frame 1 + dN frames, dN = round(vkDt_s / frame period) -> the same time step (~vkDt_s) for
+%     every case; the rotation moves by ~0.2 deg per frame, i.e. dTheta = 0.2*dN (printed)
+%   - both C = 0.5 contours are drawn in cm; arrows go from the earlier front (median z per x bin) to
+%     the later one: length = displacement in vkDt_s, i.e. proportional to the ABSOLUTE front velocity
+%     [cm/min], same scale for every case (vkGain magnifies all arrows equally) -> slower (low Pe) fronts
+%     have shorter arrows. A reference arrow (vkRef cm/min) is drawn in each tile.
+% Printed per case: frames, t, theta, dTheta, mean / min / max front velocity [cm/min].
+
+rsRot_vk  = 226;                  % rotation position of the K_L frame [deg] (as rsRot in main_CTplots)
+rsTol_vk  = 1;                    % tolerance [deg] (rsTol)
+rsZD_vk   = [0.2 0.8];            % front-centre window (rsZD); the frame closest to its middle is used
+rsVar_vk  = "_xtrim";             % centre column variant (rsVar)
+vkDt_s    = 60;                   % time step between the two fronts [s] (~1 min)
+vkLevel   = 0.5;                  % contour level of the front
+vkNx      = 15;                   % arrows across the width
+vkGain    = 1;                    % arrow length = vkGain x displacement in vkDt_s (same for all cases)
+vkRef     = 0.5;                  % reference arrow [cm/min]
+vkTileW   = 260;                  % tile width [px]
+vkFs      = 10;
+
+% case names and colours as in main_CTplots: P900 = hiM blue, P725 = loM green; Q1 = loPe light, Q5 = hiPe dark
+vkName = strings(nExp,1);  vkCol = zeros(nExp,3);
+for i = 1:nExp
+    k_ = string(filedataExpAll{i}.Key);
+    mT = "M?";  if contains(k_, "_P900_"), mT = "hiM"; elseif contains(k_, "_P725_"), mT = "loM"; end
+    pT = "Pe?"; if contains(k_, "_Q1_"),  pT = "loPe"; elseif contains(k_, "_Q5_"), pT = "hiPe"; end
+    vkName(i) = "XCT-" + mT + "-" + pT;
+    cL = [0.318 0.654 0.976];  cD = [0.090 0.306 0.525];                 % blue (hiM)
+    if mT == "loM", cL = [0.435 0.753 0.251];  cD = [0.059 0.361 0.102]; end  % green (loM)
+    vkCol(i,:) = cL;  if pT == "hiPe", vkCol(i,:) = cD; end
+end
+xEdgesV = linspace(0, 1, vkNx+1);  xGridV = 0.5*(xEdgesV(1:end-1) + xEdgesV(2:end));
+info0 = h5info(HDF5filenameAll{1}, '/exp/run_01/conc');
+geom0 = expCTDataAll{1}.exp.run_01.pca.Geometry;
+aspV  = (info0.Dataspace.Size(1)*geom0.VoxelSizeY) / (info0.Dataspace.Size(2)*geom0.VoxelSizeX);
+fig = figure('Position',[50 50 vkTileW*nExp+80 vkTileW*aspV+170]);
+tl  = tiledlayout(fig, 1, nExp, 'TileSpacing','compact', 'Padding','compact');
+rowsVK = {};
+
+for i = 1:nExp
+    filedataExp = filedataExpAll{i};  dataSource = dataSourceAll{i};  HDF5filename = HDF5filenameAll{i};
+    vars = expCTDataAll{i}.varsAll.(dataSource);  vn = string(vars.Properties.VariableNames);
+    % front centre for the frame selection: postproc profile crossing, else the C = 0.5 contour
+    cen = nan(height(vars),1);  cenSrc = "";
+    fPost = fullfile(pathExportAllVec{i}, filedataExp.Key + "_postproc.mat");
+    if isfile(fPost)
+        Sp = load(fPost, 'expCTDataSave');
+        vP = Sp.expCTDataSave.varsAll.(dataSource);
+        cC = "zDFrontProfC50" + rsVar_vk;
+        if ismember(cC, string(vP.Properties.VariableNames)) && height(vP) == height(vars)
+            cen = vP.(cC);  cenSrc = cC + " (postproc)";
+        end
+    end
+    if cenSrc == "" && ismember("zDFront50" + rsVar_vk, vn), cen = vars.("zDFront50" + rsVar_vk);  cenSrc = "zDFront50" + rsVar_vk; end
+    if cenSrc == "" && ismember("zDFront50", vn),           cen = vars.zDFront50;                cenSrc = "zDFront50"; end
+    dRot = mod(vars.rotPos - rsRot_vk + 180, 360) - 180;
+    cand = find(abs(dRot) <= rsTol_vk & cen >= rsZD_vk(1) & cen <= rsZD_vk(2));
+    ax = nexttile(tl, i);  hold(ax,'on')
+    if isempty(cand)
+        warning('front velocity: %s: no frame at %g +/- %g deg with the centre in [%.2f %.2f]', ...
+            filedataExp.Key, rsRot_vk, rsTol_vk, rsZD_vk);  continue
+    end
+    [~, b] = min(abs(cen(cand) - mean(rsZD_vk)));  r1 = cand(b);          % row of the K_L frame
+    runName = vars.runName(r1);  rowsRun = find(vars.runName == runName);
+    k1 = find(rowsRun == r1);                                              % frame index within the run
+    tRun = vars.secondsElapsed(rowsRun);  dtF = median(diff(tRun), 'omitnan');
+    dN = max(1, round(vkDt_s/dtF));  k2 = k1 + dN;
+    if k2 > numel(rowsRun), k2 = k1;  k1 = k1 - dN; end                    % end of run: use the frame before
+    if k1 < 1, warning('front velocity: %s: run too short for dN = %d', filedataExp.Key, dN);  continue, end
+    r1 = rowsRun(k1);  r2 = rowsRun(k2);
+    dt_min = (vars.secondsElapsed(r2) - vars.secondsElapsed(r1))/60;
+
+    % image size and physical length / width [cm]
+    path_ = "/exp/" + runName + "/conc";
+    info  = h5info(HDF5filename, char(path_));  nx = info.Dataspace.Size(1);  ny = info.Dataspace.Size(2);
+    xD = (0:ny-1)/(ny-1);  zD = (0:nx-1)/(nx-1);
+    geom = expCTDataAll{i}.exp.(char(runName)).pca.Geometry;
+    Lcm = NaN;
+    if all(ismember(["zDFront50","zDFront50_cm"], vn))
+        okL = vars.zDFront50 > 0.05;  Lcm = median(vars.zDFront50_cm(okL)./vars.zDFront50(okL), 'omitnan');
+    end
+    if ~isfinite(Lcm), Lcm = filedataExp.L*2.54; end
+    Wcm = Lcm*(ny*geom.VoxelSizeX)/(nx*geom.VoxelSizeY);
+
+    % C = 0.5 contours of the two frames (not flipped: both near the same angle)
+    [xs1, zs1] = getContourXY(HDF5filename, char(path_), k1, nx, ny, xD, zD, filedataExp, interpFcnAll{i}, dataSource, vkLevel, false);
+    [xs2, zs2] = getContourXY(HDF5filename, char(path_), k2, nx, ny, xD, zD, filedataExp, interpFcnAll{i}, dataSource, vkLevel, false);
+    z1 = frontProfile(xs1, zs1, xEdgesV)*Lcm;  z2 = frontProfile(xs2, zs2, xEdgesV)*Lcm;   % [cm]
+    w  = (z2 - z1)/dt_min;                                                                 % [cm/min]
+    plot(ax, xs1*Wcm, zs1*Lcm, '-', 'Color',[0.55 0.55 0.55], 'LineWidth',1.2)
+    plot(ax, xs2*Wcm, zs2*Lcm, '-', 'Color',[0 0 0], 'LineWidth',1.2)
+    ok = isfinite(z1) & isfinite(w);
+    quiver(ax, xGridV(ok)*Wcm, z1(ok), zeros(1,nnz(ok)), vkGain*w(ok)*dt_min, 0, ...
+        'Color',vkCol(i,:), 'LineWidth',1.6, 'MaxHeadSize',0.5)
+    % reference arrow (vkRef cm/min over the same dt), top right
+    quiver(ax, 0.8*Wcm, 0.05*Lcm, 0, vkGain*vkRef*dt_min, 0, 'Color','k', 'LineWidth',1.6, 'MaxHeadSize',0.5)
+    text(ax, 0.78*Wcm, 0.05*Lcm, sprintf('%g cm/min ', vkRef), 'HorizontalAlignment','right', 'FontSize',vkFs-1)
+
+    set(ax, 'YDir','reverse', 'FontSize',vkFs);  grid(ax,'on');  box(ax,'on')
+    xlim(ax, [0 Wcm]);  ylim(ax, [0 Lcm]);  pbaspect(ax, [Wcm Lcm 1])
+    xlabel(ax, 'x [cm]');  if i == 1, ylabel(ax, 'z [cm]'), end
+    title(ax, sprintf('%s\nt_D = %.2f, \\theta = %.0f° \\rightarrow %.0f°, \\Deltat = %.2f min', vkName(i), ...
+        vars.tDtotal(r1), vars.rotPos(r1), vars.rotPos(r2), dt_min), 'FontSize',vkFs, 'FontWeight','normal')
+    rowsVK{end+1,1} = table(string(filedataExp.Key), vkName(i), r1, r2, dN, vars.tDtotal(r1), vars.rotPos(r1), ...
+        vars.rotPos(r2), dt_min, mean(w,'omitnan'), min(w), max(w), cen(r1), cenSrc, ...
+        'VariableNames', {'key','case','row1','row2','dN','tD1','theta1_deg','theta2_deg','dt_min', ...
+        'w_mean_cmmin','w_min_cmmin','w_max_cmmin','zDcentre_frame1','centreColumn'}); %#ok<SAGROW>
+end
+title(tl, sprintf('C = %.1f front at the K_L frame (\\theta \\approx %d°) and %g s later: arrows = displacement (absolute velocity, gain %g)', ...
+    vkLevel, rsRot_vk, vkDt_s, vkGain), 'FontSize',vkFs+2)
+if ~isempty(rowsVK), TVK = vertcat(rowsVK{:});  disp(TVK), end
+if ~isfolder('results/'), mkdir('results/'); end
+fname = sprintf('frontVelocity_KLframe_rot%d_dt%gs_%s', rsRot_vk, vkDt_s, dataSourceAll{1});
+saveas(fig, fullfile('results/', fname), 'png');  saveas(fig, fullfile('results/', fname), 'fig');
+
 %% local functions
 
 function alignAxesColorbar(ax, cb, axPos, cbGap, cbWidth, side)
