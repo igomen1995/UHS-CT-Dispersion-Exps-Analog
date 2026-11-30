@@ -544,6 +544,385 @@ for ds = ds1e
     writetable(T1e, fullfile(exportPath, fn1e + ".xlsx"));
     saveFigBoth(fig, exportPath, fn1e, closeAfterSave)
 end
+
+%% 1f) Profile at theta = rsRot with the ADE profile of the selected K_L (one figure per experiment)
+% Same frames as 1d / 8f (rotPos = rsRot +/- rsTol, front centre C = 0.5 at zD in rsZD, rotZDsel).
+% Measured averaged profile C_1(z_D) (CVert<rsVar>) and the first-term ADE profile with the K_L of the
+% section-8f bar (profile K_L from the W_40-60 width, rsStat over the selected frames):
+%     C(z) = C_i + (C_j - C_i) * 1/2 erfc( (z - z_50) / (2 sqrt(K_L t_res)) )
+% z_50 = C = 0.5 crossing of that profile (as profileWidth / 1d-1e), t_res = t - t_arr of that frame
+% (profile C = 0.01 level arrival, tau_min of klAllFrames). Not a least-squares fit: the curve is what
+% the selected K_L predicts for this frame. Dots at the C = 0.4 / 0.6 crossings (the width used).
+% Printed / saved per frame: t_res, z_50, W_40-60, K_L of the frame, K_L used, RMSE (measured - ADE).
+% frame settings rsRot, rsTol, rsZD, rsPair, rsVar, rsStat: SETTINGS (same frame as the 8f-8h bars)
+ds1f    = "conc";              % data source
+trim1f  = 0.02;                % fraction of the core ignored at each end (as profileWidth)
+fs1f    = 16;
+kl1f    = "bar";               % K_L used for the ADE curve: "bar" (rsStat over the frames, as 8f) | "frame" (each frame's own)
+tagW1f  = sprintf('%02d_%02d', round(100*rsPair));
+
+for ds = ds1f
+    rows1f = {};
+    for i = 1:nExp
+        Tk = klAllFrames(expCTDataAll{i}, filedataExpAll{i}, hasPost(i), ds, rsVar, rsPair);
+        if isempty(Tk), continue, end
+        Ts = sortrows(Tk(rotZDsel(Tk, rsRot, rsTol, rsZD), :), 'tDtotal');
+        if isempty(Ts), warning('1f: %s: no frame at theta = %g deg in zD [%.2f %.2f]', expKeys(i), rsRot, rsZD); continue, end
+        vars = expCTDataAll{i}.varsAll.(ds);  fd = filedataExpAll{i};
+        Ci = fd.C1init/100;  Cj = fd.C1j/100;
+        KLf  = Ts.("KL_prof_" + tagW1f + "_cm2min");  dKLf = Ts.("dKL_prof_" + tagW1f + "_cm2min");
+        [KLbar, dKLbar] = aggKL(KLf, dKLf, rsStat);                    % the section-8f bar value
+
+        fig = figure('Position',[100 100 950 650], 'NumberTitle','off', 'Name', ...
+            sprintf('Profile at theta = %d deg with the ADE profile of K_L, %s (%s%s)', rsRot, expName(i), ds, rsVar));
+        ax = axes(fig);  hold(ax,'on');  h = gobjects(0);
+        nF = height(Ts);
+        for q = 1:nF
+            l    = Ts.frame(q);
+            prof = cellRow(vars.C1Profile, l);  if iscell(prof), prof = prof{1}; end
+            zD = prof.zDimLess(:);  C = prof.("CVert" + rsVar)(:);  Lcm = max(prof.zVertcm);
+            cq = expCol(i,:);
+            if nF > 1, f = (q - 1)/(nF - 1);  cq = (1 - f)*(0.3 + 0.7*expCol(i,:)) + f*(0.6*expCol(i,:)); end
+
+            z5  = levelCrossings(zD, C, Ci, Cj, [0.5 0.5], trim1f);  z50 = z5(1);      % C = 0.5 crossing [zD]
+            zc  = levelCrossings(zD, C, Ci, Cj, rsPair, trim1f);                       % C = 0.4 / 0.6 crossings
+            tau = Ts.tau_min(q);
+            KLu = KLbar;  if kl1f == "frame", KLu = KLf(q); end
+            h(end+1) = plot(ax, zD, C, '-', 'LineWidth',2.5, 'Color',cq, 'DisplayName', ...
+                sprintf('measured, t_D = %.2f, t_{res} = %.1f min', Ts.tDtotal(q), tau)); %#ok<SAGROW>
+            rmse = NaN;
+            if isfinite(z50) && isfinite(KLu) && KLu > 0 && isfinite(tau) && tau > 0
+                Cade = Ci + (Cj - Ci)*0.5*erfc(((zD - z50)*Lcm)/(2*sqrt(KLu*tau)));    % z in cm
+                h(end+1) = plot(ax, zD, Cade, '--', 'LineWidth',2.5, 'Color',0.55*cq, 'DisplayName', ...
+                    sprintf('ADE, K_L = %.3g cm^2/min', KLu)); %#ok<SAGROW>
+                inC = zD > trim1f & zD < 1 - trim1f & isfinite(C);
+                rmse = sqrt(mean((C(inC) - Cade(inC)).^2));
+            end
+            Cl = Ci + (Cj - Ci)*rsPair;  ok = isfinite(zc);
+            scatter(ax, zc(ok), Cl(ok), 90, cq, 'filled', 'MarkerEdgeColor','k', 'LineWidth',0.8, 'HandleVisibility','off')
+            rows1f{end+1,1} = table(expName(i), l, Ts.rotPos_deg(q), Ts.tDtotal(q), tau, z50, ...
+                (zc(1) - zc(2))*Lcm, KLf(q), KLu, rmse, ...
+                'VariableNames', {'experiment','frame','rotPos_deg','tD','t_res_min','zD50', ...
+                char("W_" + tagW1f + "_cm"), 'KL_frame_cm2min','KL_used_cm2min','RMSE_C'}); %#ok<SAGROW>
+        end
+        yline(ax, Ci + (Cj - Ci)*rsPair, '--k', 'LineWidth',1.2, 'HandleVisibility','off');
+        xlabel(ax, 'z_D [-]', 'FontSize',fs1f);  ylabel(ax, 'C_1 [-]', 'FontSize',fs1f)
+        xlim(ax, [0 1]);  ylim(ax, [0 1.02]);  set(ax, 'FontSize',fs1f);  grid(ax,'on');  box(ax,'on')
+        legend(ax, h, 'Location','northeast', 'FontSize',fs1f-4, 'Interpreter','tex')
+        title(ax, sprintf('%s, \\theta = %d°: K_L = %.3g \\pm %.2g cm^2/min (W_{%d-%d}, %s)', expName(i), rsRot, ...
+            KLbar, dKLbar, round(100*rsPair), rsStat), 'FontWeight','normal', 'FontSize',fs1f-2)
+        saveFigBoth(fig, exportPath, sprintf('CT_profile_ADE_rot%d_%s_W%s_%s%s', rsRot, expKeys(i), tagW1f, ds, rsVar), closeAfterSave)
+    end
+    if ~isempty(rows1f)
+        T1f = vertcat(rows1f{:});
+        fprintf('\n1f) Profiles at theta = %g deg with the ADE profile of the selected K_L (%s%s):\n', rsRot, ds, rsVar);
+        disp(T1f)
+        writetable(T1f, fullfile(exportPath, sprintf('CT_profile_ADE_rot%d_W%s_%s%s.xlsx', rsRot, tagW1f, ds, rsVar)));
+    end
+end
+
+%% 1g) As 1f, ADE profile drawn only between C = 0.4 and 0.6 (black dashed), one figure per experiment
+% Same frames as 1d / 8f (rotPos = rsRot +/- rsTol, front centre C = 0.5 at zD in rsZD, rotZDsel).
+% Measured averaged profile C_1(z_D) (CVert<rsVar>) and the first-term ADE profile with the K_L of the
+% section-8f bar (profile K_L from the W_40-60 width, rsStat over the selected frames):
+%     C(z) = C_i + (C_j - C_i) * 1/2 erfc( (z - z_50) / (2 sqrt(K_L t_res)) )
+% z_50 = C = 0.5 crossing of that profile (as profileWidth / 1d-1e), t_res = t - t_arr of that frame
+% (profile C = 0.01 level arrival, tau_min of klAllFrames). Not a least-squares fit: the curve is what
+% the selected K_L predicts for this frame. Dots at the C = 0.4 / 0.6 crossings (the width used).
+% 1g: the ADE curve is drawn only where it lies between the two width levels (C_lo-C_hi of rsPair, the part
+% of the profile that gives K_L), in black dashed; g1Zoom = true also zooms the C axis to that band.
+% Printed / saved per frame: t_res, z_50, W_40-60, K_L of the frame, K_L used, RMSE (measured - ADE).
+% frame settings rsRot, rsTol, rsZD, rsPair, rsVar, rsStat: SETTINGS (same frame as the 8f-8h bars)
+ds1f    = "conc";              % data source
+trim1f  = 0.02;                % fraction of the core ignored at each end (as profileWidth)
+fs1f    = 16;
+g1Zoom  = false;              % true: C axis limited to the width band (rsPair, padded by g1Pad)
+g1Pad   = 0.05;               % padding of the zoomed C axis
+kl1f    = "bar";               % K_L used for the ADE curve: "bar" (rsStat over the frames, as 8f) | "frame" (each frame's own)
+tagW1f  = sprintf('%02d_%02d', round(100*rsPair));
+
+for ds = ds1f
+    rows1g = {};
+    for i = 1:nExp
+        Tk = klAllFrames(expCTDataAll{i}, filedataExpAll{i}, hasPost(i), ds, rsVar, rsPair);
+        if isempty(Tk), continue, end
+        Ts = sortrows(Tk(rotZDsel(Tk, rsRot, rsTol, rsZD), :), 'tDtotal');
+        if isempty(Ts), warning('1f: %s: no frame at theta = %g deg in zD [%.2f %.2f]', expKeys(i), rsRot, rsZD); continue, end
+        vars = expCTDataAll{i}.varsAll.(ds);  fd = filedataExpAll{i};
+        Ci = fd.C1init/100;  Cj = fd.C1j/100;
+        KLf  = Ts.("KL_prof_" + tagW1f + "_cm2min");  dKLf = Ts.("dKL_prof_" + tagW1f + "_cm2min");
+        [KLbar, dKLbar] = aggKL(KLf, dKLf, rsStat);                    % the section-8f bar value
+
+        fig = figure('Position',[100 100 950 650], 'NumberTitle','off', 'Name', ...
+            sprintf('Profile at theta = %d deg with the ADE profile of K_L, %s (%s%s)', rsRot, expName(i), ds, rsVar));
+        ax = axes(fig);  hold(ax,'on');  h = gobjects(0);
+        nF = height(Ts);
+        for q = 1:nF
+            l    = Ts.frame(q);
+            prof = cellRow(vars.C1Profile, l);  if iscell(prof), prof = prof{1}; end
+            zD = prof.zDimLess(:);  C = prof.("CVert" + rsVar)(:);  Lcm = max(prof.zVertcm);
+            cq = expCol(i,:);
+            if nF > 1, f = (q - 1)/(nF - 1);  cq = (1 - f)*(0.3 + 0.7*expCol(i,:)) + f*(0.6*expCol(i,:)); end
+
+            z5  = levelCrossings(zD, C, Ci, Cj, [0.5 0.5], trim1f);  z50 = z5(1);      % C = 0.5 crossing [zD]
+            zc  = levelCrossings(zD, C, Ci, Cj, rsPair, trim1f);                       % C = 0.4 / 0.6 crossings
+            tau = Ts.tau_min(q);
+            KLu = KLbar;  if kl1f == "frame", KLu = KLf(q); end
+            h(end+1) = plot(ax, zD, C, '-', 'LineWidth',2.5, 'Color',cq, 'DisplayName', ...
+                sprintf('measured, t_D = %.2f, t_{res} = %.1f min', Ts.tDtotal(q), tau)); %#ok<SAGROW>
+            rmse = NaN;
+            if isfinite(z50) && isfinite(KLu) && KLu > 0 && isfinite(tau) && tau > 0
+                Cade = Ci + (Cj - Ci)*0.5*erfc(((zD - z50)*Lcm)/(2*sqrt(KLu*tau)));    % z in cm
+                Cband = sort(Ci + (Cj - Ci)*rsPair);                                   % C = 0.4 - 0.6 band
+                Cshow = Cade;  Cshow(Cade < Cband(1) | Cade > Cband(2)) = NaN;          % ADE only inside the band
+                h(end+1) = plot(ax, zD, Cshow, '--', 'LineWidth',2.5, 'Color','k', 'DisplayName', ...
+                    sprintf('ADE (C = %.1f-%.1f), K_L = %.3g cm^2/min', rsPair, KLu)); %#ok<SAGROW>
+                inC = zD > trim1f & zD < 1 - trim1f & isfinite(C) & C >= Cband(1) & C <= Cband(2);   % RMSE in the band
+                rmse = sqrt(mean((C(inC) - Cade(inC)).^2));
+            end
+            Cl = Ci + (Cj - Ci)*rsPair;  ok = isfinite(zc);
+            scatter(ax, zc(ok), Cl(ok), 90, cq, 'filled', 'MarkerEdgeColor','k', 'LineWidth',0.8, 'HandleVisibility','off')
+            rows1g{end+1,1} = table(expName(i), l, Ts.rotPos_deg(q), Ts.tDtotal(q), tau, z50, ...
+                (zc(1) - zc(2))*Lcm, KLf(q), KLu, rmse, ...
+                'VariableNames', {'experiment','frame','rotPos_deg','tD','t_res_min','zD50', ...
+                char("W_" + tagW1f + "_cm"), 'KL_frame_cm2min','KL_used_cm2min','RMSE_C_band'}); %#ok<SAGROW>
+        end
+        yline(ax, Ci + (Cj - Ci)*rsPair, '--k', 'LineWidth',1.2, 'HandleVisibility','off');
+        xlabel(ax, 'z_D [-]', 'FontSize',fs1f);  ylabel(ax, 'C_1 [-]', 'FontSize',fs1f)
+        xlim(ax, [0 1]);  ylim(ax, [0 1.02]);
+        if g1Zoom, ylim(ax, sort(Ci + (Cj - Ci)*rsPair) + [-1 1]*g1Pad); end
+        set(ax, 'FontSize',fs1f);  grid(ax,'on');  box(ax,'on')
+        legend(ax, h, 'Location','northeast', 'FontSize',fs1f-4, 'Interpreter','tex')
+        title(ax, sprintf('%s, \\theta = %d°: K_L = %.3g \\pm %.2g cm^2/min (W_{%d-%d}, %s)', expName(i), rsRot, ...
+            KLbar, dKLbar, round(100*rsPair), rsStat), 'FontWeight','normal', 'FontSize',fs1f-2)
+        saveFigBoth(fig, exportPath, sprintf('CT_profile_ADEband_rot%d_%s_W%s_%s%s', rsRot, expKeys(i), tagW1f, ds, rsVar), closeAfterSave)
+    end
+    if ~isempty(rows1g)
+        T1g = vertcat(rows1g{:});
+        fprintf('\n1g) Profiles at theta = %g deg with the ADE profile of the selected K_L (%s%s):\n', rsRot, ds, rsVar);
+        disp(T1g)
+        writetable(T1g, fullfile(exportPath, sprintf('CT_profile_ADEband_rot%d_W%s_%s%s.xlsx', rsRot, tagW1f, ds, rsVar)));
+    end
+end
+
+%% 1h) As 1e (all experiments together, crossings and front position) + the ADE profile of each K_L (black dashed)
+% Same frames and profiles as 1d (rotPos = rsRot +/- rsTol, front centre at zD in rsZD), drawn to show how
+% the width and the front position are measured on the averaged profile:
+%   - dashed lines at C = 0.4 and 0.6; filled dots where the profile crosses them (front-anchored,
+%     levelCrossings, as profileWidth); the distance between the two dots is W_40-60 = z(C=0.4) - z(C=0.6)
+%   - dotted line at C = 0.5; diamond (curve colour) + vertical dotted line at the front position z_D,50 = the
+%     C = 0.5 crossing (steepest down-crossing of the 5-slice movmedian profile, as profileWidth z50_cross;
+%     the same column zDFrontProfC50 used for the front centre, its velocity and the frame selection)
+% Several frames of one experiment: light (early) -> dark (late), as 1d.
+% 1h: black dashed = first-term ADE profile C = C_i + (C_j - C_i) 1/2 erfc((z - z_50)/(2 sqrt(K_L t_res))) of
+%   every frame, with the K_L of its experiment's 8f bar (W_40-60 profile K_L, rsStat over the frames;
+%   h1KL = "frame": each frame's own K_L), z_50 its C = 0.5 crossing and t_res its time since the profile
+%   C = 0.01 arrival. h1Band = true: drawn only between C = 0.4 and 0.6 (the band that gives K_L), as 1g.
+%   One legend entry for all dashed curves.
+% Prints / saves per frame: z_D,50 (here and stored), the two crossings and W.
+% frame settings rsRot, rsTol, rsZD, rsPair, rsVar: SETTINGS (same frame as the 8f-8h bars)
+ds1e    = "conc";              % data sources (as section 8f), e.g. dataSources for both
+trim1e  = 0.02;                % fraction of the core ignored at each end (as profileWidth)
+fs1e    = 16;
+tagW1e  = sprintf('%02d_%02d', round(100*rsPair));
+h1Band  = true;                % true: ADE curve only between C = 0.4 and 0.6 | false: whole profile
+h1KL    = "bar";               % "bar" (8f bar K_L of the experiment) | "frame" (each frame's own K_L)
+
+for ds = ds1e
+    fig = figure('Position',[100 100 950 650], 'NumberTitle','off', 'Name', ...
+        sprintf('Profiles at theta = %d deg, centre zD %.1f-%.1f: width C = %.1f-%.1f and front position C = 0.5 (%s%s)', ...
+        rsRot, rsZD, rsPair, ds, rsVar));
+    ax = axes(fig);  hold(ax,'on')
+    h = gobjects(0);  rows1h = {};  Ci = 0;  Cj = 1;
+    for i = 1:nExp
+        Tk = klAllFrames(expCTDataAll{i}, filedataExpAll{i}, hasPost(i), ds, rsVar, rsPair);
+        if isempty(Tk), continue, end
+        Ts = sortrows(Tk(rotZDsel(Tk, rsRot, rsTol, rsZD), :), 'tDtotal');
+        if isempty(Ts), continue, end
+        vars = expCTDataAll{i}.varsAll.(ds);
+        fd   = filedataExpAll{i};
+        Ci = fd.C1init/100;  Cj = fd.C1j/100;
+        nF = height(Ts);
+        KLf = Ts.("KL_prof_" + tagW1e + "_cm2min");  dKLf = Ts.("dKL_prof_" + tagW1e + "_cm2min");
+        KLbar = aggKL(KLf, dKLf, rsStat);                       % the section-8f bar value
+        for q = 1:nF
+            l    = Ts.frame(q);
+            prof = cellRow(vars.C1Profile, l);  if iscell(prof), prof = prof{1}; end
+            zD = prof.zDimLess(:);  C = prof.("CVert" + rsVar)(:);
+            Lcm = max(prof.zVertcm);
+
+            cq = expCol(i,:);                                % one frame: experiment colour
+            if nF > 1                                        % several: light (early) -> dark (late)
+                f  = (q - 1)/(nF - 1);
+                cq = (1 - f)*(0.3 + 0.7*expCol(i,:)) + f*(0.6*expCol(i,:));
+            end
+            h(end+1) = plot(ax, zD, C, '-', 'LineWidth',2.5, 'Color',cq, 'DisplayName', ...
+                sprintf('%s, t_D = %.2f', expName(i), Ts.tDtotal(q))); %#ok<SAGROW>
+
+            % width: C = 0.4 / 0.6 crossings, searched outward from the C = 0.5 crossing
+            zc = levelCrossings(zD, C, Ci, Cj, rsPair, trim1e);      % [z(lower) z(upper)] in zD
+            Cl = Ci + (Cj - Ci)*rsPair;  ok = isfinite(zc);
+            % (1h: no crossing dots -- the C = 0.4 / 0.6 lines mark the crossings)
+
+            % front position: the C = 0.5 crossing (same search: lower level = 0.5 -> the crossing itself)
+            z5 = levelCrossings(zD, C, Ci, Cj, [0.5 0.5], trim1e);  z50 = z5(1);
+            C50 = Ci + (Cj - Ci)*0.5;
+            if isfinite(z50)
+                % (1h: no C = 0.5 drop line to z_D)
+                % (1h: no front-position diamond)
+            end
+
+            % ADE profile of the selected K_L (black dashed)
+            KLu = KLbar;  if h1KL == "frame", KLu = KLf(q); end
+            tau = Ts.tau_min(q);  rmse = NaN;
+            if isfinite(z50) && isfinite(KLu) && KLu > 0 && isfinite(tau) && tau > 0
+                Cade = Ci + (Cj - Ci)*0.5*erfc(((zD - z50)*Lcm)/(2*sqrt(KLu*tau)));    % z in cm
+                Cb   = sort(Ci + (Cj - Ci)*rsPair);
+                Cshow = Cade;  if h1Band, Cshow(Cade < Cb(1) | Cade > Cb(2)) = NaN; end
+                plot(ax, zD, Cshow, '--k', 'LineWidth',2.2, 'HandleVisibility','off')
+                inC = zD > trim1e & zD < 1 - trim1e & isfinite(C);
+                if h1Band, inC = inC & C >= Cb(1) & C <= Cb(2); end
+                rmse = sqrt(mean((C(inC) - Cade(inC)).^2));
+            end
+
+            rows1h{end+1,1} = table(expName(i), l, Ts.rotPos_deg(q), Ts.tDtotal(q), Ts.tauD(q), ...
+                z50, Ts.zD_center_C50(q), zc(1), zc(2), zc(1) - zc(2), (zc(1) - zc(2))*Lcm, ...
+                Ts.("W_prof_" + tagW1e + "_cm")(q), tau, KLf(q), KLu, rmse, ...
+                'VariableNames', ["experiment","frame","rotPos_deg","tD","tD_res", ...
+                "zD50_plot","zD50_stored", "zD_C" + round(100*rsPair(1)), "zD_C" + round(100*rsPair(2)), ...
+                "W_zD","W_cm_plot","W_prof_cm","t_res_min","KL_frame_cm2min","KL_used_cm2min","RMSE_C"]); %#ok<SAGROW>
+        end
+    end
+    if isempty(h)
+        close(fig);  warning('1h: no frame at theta = %g deg with the centre in zD [%.2f %.2f] (%s)', rsRot, rsZD, ds);
+        continue
+    end
+    yline(ax, Ci + (Cj - Ci)*rsPair, ':k', 'LineWidth',1.0, 'HandleVisibility','off');    % C = 0.4 / 0.6 (dotted)
+    % legend key for the ADE curves (one entry for all)
+    hK = plot(ax, NaN, NaN, '--k', 'LineWidth',2.2, 'DisplayName', ...
+        sprintf('ADE, K_L from W_{%d-%d}', round(100*rsPair)));   % one entry for all dashed curves
+    xlabel(ax, 'z_D [-]', 'FontSize',fs1e);  ylabel(ax, 'C_1 [-]', 'FontSize',fs1e)
+    xlim(ax, [0 1]);  ylim(ax, [0 1.02]);  set(ax, 'FontSize',fs1e);  grid(ax,'on');  box(ax,'on')
+    legend(ax, [h hK], 'Location','northeast', 'FontSize',fs1e-2, 'Interpreter','tex')
+
+    T1h = vertcat(rows1h{:});
+    fprintf(['\n1h) Profiles at theta = %g deg, centre zD %.2f-%.2f, %s%s: front position (C_1 = 0.5) and ' ...
+             'C = %.1f / %.1f crossings:\n'], rsRot, rsZD, ds, rsVar, rsPair);
+    disp(T1h)
+    fn1h = sprintf('CT_profile_rot%d_zD%02d_%02d_W%s_front_ADE_%s%s', rsRot, round(100*rsZD), tagW1e, ds, rsVar);
+    writetable(T1h, fullfile(exportPath, fn1h + ".xlsx"));
+    saveFigBoth(fig, exportPath, fn1h, closeAfterSave)
+end
+
+%% 1i) As 1h, rotated: C_1 on the x axis, z_D vertical (0 at the top, 1 at the bottom)
+% Same frames and profiles as 1d (rotPos = rsRot +/- rsTol, front centre at zD in rsZD), drawn to show how
+% the width and the front position are measured on the averaged profile:
+%   - dashed lines at C = 0.4 and 0.6; filled dots where the profile crosses them (front-anchored,
+%     levelCrossings, as profileWidth); the distance between the two dots is W_40-60 = z(C=0.4) - z(C=0.6)
+%   - dotted line at C = 0.5; diamond (curve colour) + vertical dotted line at the front position z_D,50 = the
+%     C = 0.5 crossing (steepest down-crossing of the 5-slice movmedian profile, as profileWidth z50_cross;
+%     the same column zDFrontProfC50 used for the front centre, its velocity and the frame selection)
+% Several frames of one experiment: light (early) -> dark (late), as 1d.
+% 1h: black dashed = first-term ADE profile C = C_i + (C_j - C_i) 1/2 erfc((z - z_50)/(2 sqrt(K_L t_res))) of
+%   every frame, with the K_L of its experiment's 8f bar (W_40-60 profile K_L, rsStat over the frames;
+%   h1KL = "frame": each frame's own K_L), z_50 its C = 0.5 crossing and t_res its time since the profile
+%   C = 0.01 arrival. h1Band = true: drawn only between C = 0.4 and 0.6 (the band that gives K_L), as 1g.
+%   One legend entry for all dashed curves.
+% Prints / saves per frame: z_D,50 (here and stored), the two crossings and W.
+% frame settings rsRot, rsTol, rsZD, rsPair, rsVar: SETTINGS (same frame as the 8f-8h bars)
+ds1e    = "conc";              % data sources (as section 8f), e.g. dataSources for both
+trim1e  = 0.02;                % fraction of the core ignored at each end (as profileWidth)
+fs1e    = 16;
+tagW1e  = sprintf('%02d_%02d', round(100*rsPair));
+h1Band  = true;                % true: ADE curve only between C = 0.4 and 0.6 | false: whole profile
+h1KL    = "bar";               % "bar" (8f bar K_L of the experiment) | "frame" (each frame's own K_L)
+
+for ds = ds1e
+    fig = figure('Position',[100 60 750 900], 'NumberTitle','off', 'Name', ...
+        sprintf('Profiles at theta = %d deg, centre zD %.1f-%.1f: width C = %.1f-%.1f and front position C = 0.5 (%s%s)', ...
+        rsRot, rsZD, rsPair, ds, rsVar));
+    ax = axes(fig);  hold(ax,'on')
+    h = gobjects(0);  rows1i = {};  Ci = 0;  Cj = 1;
+    for i = 1:nExp
+        Tk = klAllFrames(expCTDataAll{i}, filedataExpAll{i}, hasPost(i), ds, rsVar, rsPair);
+        if isempty(Tk), continue, end
+        Ts = sortrows(Tk(rotZDsel(Tk, rsRot, rsTol, rsZD), :), 'tDtotal');
+        if isempty(Ts), continue, end
+        vars = expCTDataAll{i}.varsAll.(ds);
+        fd   = filedataExpAll{i};
+        Ci = fd.C1init/100;  Cj = fd.C1j/100;
+        nF = height(Ts);
+        KLf = Ts.("KL_prof_" + tagW1e + "_cm2min");  dKLf = Ts.("dKL_prof_" + tagW1e + "_cm2min");
+        KLbar = aggKL(KLf, dKLf, rsStat);                       % the section-8f bar value
+        for q = 1:nF
+            l    = Ts.frame(q);
+            prof = cellRow(vars.C1Profile, l);  if iscell(prof), prof = prof{1}; end
+            zD = prof.zDimLess(:);  C = prof.("CVert" + rsVar)(:);
+            Lcm = max(prof.zVertcm);
+
+            cq = expCol(i,:);                                % one frame: experiment colour
+            if nF > 1                                        % several: light (early) -> dark (late)
+                f  = (q - 1)/(nF - 1);
+                cq = (1 - f)*(0.3 + 0.7*expCol(i,:)) + f*(0.6*expCol(i,:));
+            end
+            h(end+1) = plot(ax, C, zD, '-', 'LineWidth',2.5, 'Color',cq, 'DisplayName', ...
+                sprintf('%s, t_D = %.2f', expName(i), Ts.tDtotal(q))); %#ok<SAGROW>
+
+            % width: C = 0.4 / 0.6 crossings, searched outward from the C = 0.5 crossing
+            zc = levelCrossings(zD, C, Ci, Cj, rsPair, trim1e);      % [z(lower) z(upper)] in zD
+            Cl = Ci + (Cj - Ci)*rsPair;  ok = isfinite(zc);
+            % (1h: no crossing dots -- the C = 0.4 / 0.6 lines mark the crossings)
+
+            % front position: the C = 0.5 crossing (same search: lower level = 0.5 -> the crossing itself)
+            z5 = levelCrossings(zD, C, Ci, Cj, [0.5 0.5], trim1e);  z50 = z5(1);
+            C50 = Ci + (Cj - Ci)*0.5;
+            if isfinite(z50)
+                % (1h: no C = 0.5 drop line to z_D)
+                % (1h: no front-position diamond)
+            end
+
+            % ADE profile of the selected K_L (black dashed)
+            KLu = KLbar;  if h1KL == "frame", KLu = KLf(q); end
+            tau = Ts.tau_min(q);  rmse = NaN;
+            if isfinite(z50) && isfinite(KLu) && KLu > 0 && isfinite(tau) && tau > 0
+                Cade = Ci + (Cj - Ci)*0.5*erfc(((zD - z50)*Lcm)/(2*sqrt(KLu*tau)));    % z in cm
+                Cb   = sort(Ci + (Cj - Ci)*rsPair);
+                Cshow = Cade;  if h1Band, Cshow(Cade < Cb(1) | Cade > Cb(2)) = NaN; end
+                plot(ax, Cshow, zD, '--k', 'LineWidth',2.2, 'HandleVisibility','off')
+                inC = zD > trim1e & zD < 1 - trim1e & isfinite(C);
+                if h1Band, inC = inC & C >= Cb(1) & C <= Cb(2); end
+                rmse = sqrt(mean((C(inC) - Cade(inC)).^2));
+            end
+
+            rows1i{end+1,1} = table(expName(i), l, Ts.rotPos_deg(q), Ts.tDtotal(q), Ts.tauD(q), ...
+                z50, Ts.zD_center_C50(q), zc(1), zc(2), zc(1) - zc(2), (zc(1) - zc(2))*Lcm, ...
+                Ts.("W_prof_" + tagW1e + "_cm")(q), tau, KLf(q), KLu, rmse, ...
+                'VariableNames', ["experiment","frame","rotPos_deg","tD","tD_res", ...
+                "zD50_plot","zD50_stored", "zD_C" + round(100*rsPair(1)), "zD_C" + round(100*rsPair(2)), ...
+                "W_zD","W_cm_plot","W_prof_cm","t_res_min","KL_frame_cm2min","KL_used_cm2min","RMSE_C"]); %#ok<SAGROW>
+        end
+    end
+    if isempty(h)
+        close(fig);  warning('1i: no frame at theta = %g deg with the centre in zD [%.2f %.2f] (%s)', rsRot, rsZD, ds);
+        continue
+    end
+    xline(ax, Ci + (Cj - Ci)*rsPair, ':k', 'LineWidth',1.0, 'HandleVisibility','off');    % C = 0.4 / 0.6 (dotted)
+    % legend key for the ADE curves (one entry for all)
+    hK = plot(ax, NaN, NaN, '--k', 'LineWidth',2.2, 'DisplayName', ...
+        sprintf('ADE, K_L from W_{%d-%d}', round(100*rsPair)));   % one entry for all dashed curves
+    xlabel(ax, 'C_1 [-]', 'FontSize',fs1e);  ylabel(ax, 'z_D [-]', 'FontSize',fs1e)
+    xlim(ax, [0 1.02]);  ylim(ax, [0 1]);  set(ax, 'YDir','reverse');   % z_D = 0 (inlet) at the top
+     set(ax, 'FontSize',fs1e);  grid(ax,'on');  box(ax,'on')
+    legend(ax, [h hK], 'Location','southeast', 'FontSize',fs1e-2, 'Interpreter','tex')
+
+    T1i = vertcat(rows1i{:});
+    fprintf(['\n1i) Profiles at theta = %g deg, centre zD %.2f-%.2f, %s%s: front position (C_1 = 0.5) and ' ...
+             'C = %.1f / %.1f crossings:\n'], rsRot, rsZD, ds, rsVar, rsPair);
+    disp(T1i)
+    fn1i = sprintf('CT_profile_rot%d_zD%02d_%02d_W%s_front_ADE_vert_%s%s', rsRot, round(100*rsZD), tagW1e, ds, rsVar);
+    writetable(T1i, fullfile(exportPath, fn1i + ".xlsx"));
+    saveFigBoth(fig, exportPath, fn1i, closeAfterSave)
+end
 %% 2) Z profiles at a range of tD targets (all experiments, one figure per tD)
 
 tD_target = 0.5:0.1:1.2;
@@ -859,6 +1238,103 @@ for ds = dataSources
     end
 end
 
+%% 3e) Arrival levels per experiment: z of each C level vs t with its stored per-level ADE curve (no rerun of postproc)
+% Redraws the "perLevel" arrival figure of main_CTpostproc (arrivalLevels) from what is already stored:
+%   dots   = position z [cm] of each level C vs t [min] (profile: crossing of C on the averaged profile,
+%            profLevels as postproc; contours: mean z of the C contour, zDFront<CC><variant>_cm)
+%   curves = stored per-level fit  z = v (t - t0_C) + a_C sqrt(t - t0_C)
+%            (resultsAll.(ds).arrLevels.<src>.perLevel: t0_curve_min, v_curve_cmmin, a_curve)
+%   filled circle on z = 0 at each t0_C (the C = 0.01 one is the arrival used for t_res).
+% Dots only inside alZDwin (0.03 < z_D < 0.97, the points fitted by postproc: no inlet / outlet edge crossings).
+% No vertical lines; z from 0 to the core (image) length L_img = median(z / z_D); curves cut to [0, L_img].
+% alFits: one figure per fit (stored in arrLevels.<src>.joint, v = v50 of that source):
+%   perLevel  z = v (t - t0_C) + a_C sqrt(t - t0_C)                 own t0_C and a_C per level
+%   joint1    z = v (t - t0) + 2 erfcinv(2C) sqrt(KL (t - t0))        one t0 and one KL for all levels
+%   joint2    z = v (t - t0c) + 2 erfcinv(2C) sqrt(KL (t - t0s))      centre and spreading origins, one KL
+% One figure per experiment, source (alSources) and fit (alFits).
+
+alSources = "profile";            % "profile" | "contour" | ["profile","contour"]
+alFs      = 16;
+alMk      = 10;                   % dot size (scatter area)
+alFits    = ["perLevel","joint1"]; % fits drawn, one figure each: "perLevel" | "joint1" | "joint2"
+alZDwin   = [0.03 0.97];          % z_D window of the plotted dots (as the fits of main_CTpostproc); [0 1] = all
+
+for ds = dataSources
+  for i = 1:nExp
+    rA = expCTDataAll{i}.resultsAll.(ds);  fd = filedataExpAll{i};
+    if ~isfield(rA, 'arrLevels')
+        warning('3e: %s (%s): no arrLevels stored -- run main_CTpostproc with the arrival levels once', expKeys(i), ds);  continue
+    end
+    vars = expCTDataAll{i}.varsAll.(ds);  vn = string(vars.Properties.VariableNames);
+    t    = vars.secondsElapsed/60;
+    for src = alSources
+        if ~isfield(rA.arrLevels, src), warning('3e: %s: no %s levels stored', expKeys(i), src);  continue, end
+        AL  = rA.arrLevels.(src);  PL = AL.perLevel;
+        var = "_xtrim";  if isfield(AL, 'variant'), var = string(AL.variant); end
+        lv  = PL.C(:)';
+        % level positions [cm] and z_D
+        if src == "profile"
+            [Zc, ZDc] = profLevels(vars.C1Profile, "CVert" + var, fd.C1init/100, fd.C1j/100, lv);
+        else
+            Zc = nan(height(vars), numel(lv));  ZDc = Zc;
+            for m = 1:numel(lv)
+                c_ = "zDFront" + sprintf('%02d', round(100*lv(m))) + var;
+                if all(ismember([c_, c_ + "_cm"], vn)), Zc(:,m) = vars.(c_ + "_cm");  ZDc(:,m) = vars.(c_); end
+            end
+        end
+        okL = ZDc > 0.05 & isfinite(Zc);
+        Lz  = median(Zc(okL)./ZDc(okL), 'omitnan');  if ~isfinite(Lz), Lz = fd.L*2.54; end
+
+        J = AL.joint;
+      for fk = alFits                                   % perLevel | joint1 | joint2
+            fig = figure('Position',[100 100 1000 650], 'NumberTitle','off', ...
+                'Name', sprintf('Arrival levels, %s, %s (%s%s)', expName(i), src, ds, var));
+            ax = axes(fig);  hold(ax,'on');  hh = gobjects(0);
+            cm = parula(numel(lv) + 1);  tEnd = max(t(any(isfinite(Zc), 2)));
+            for m = 1:numel(lv)
+                ok = isfinite(t) & isfinite(Zc(:,m)) & ZDc(:,m) > alZDwin(1) & ZDc(:,m) < alZDwin(2);
+                eC = 2*erfcinv(2*lv(m));
+                switch fk
+                    case "perLevel"          % own t0_C, v = v50, a_C fitted
+                        t0 = PL.t0_curve_min(m);  t0s_ = t0;  v = PL.v_curve_cmmin(m);  a = PL.a_curve(m);
+                        nm = sprintf('C = %.2f, t_0 = %.1f min', lv(m), t0);
+                    case "joint1"            % one origin t0, one KL for all levels
+                        t0 = J.t0_joint1(1);  t0s_ = t0;  v = J.v_joint1(1);  a = eC*sqrt(max(J.KL_joint1(1),0));
+                        nm = sprintf('C = %.2f', lv(m));
+                    case "joint2"            % centre origin t0c, spreading origin t0s, one KL
+                        t0 = J.t0c_joint2(1);  t0s_ = J.t0s_joint2(1);  v = J.v_joint2(1);
+                        a = eC*sqrt(max(J.KL_joint2(1),0));
+                        nm = sprintf('C = %.2f', lv(m));
+                end
+                if any(ok)
+                    hh(end+1) = scatter(ax, t(ok), Zc(ok,m), alMk, cm(m,:), 'filled', 'DisplayName', nm); %#ok<SAGROW>
+                end
+                if isfinite(t0) && isfinite(v)
+                    tf = linspace(min(t0, t0s_), tEnd, 400)';
+                    zf = v*(tf - t0) + a*sqrt(max(tf - t0s_, 0));
+                    zf(zf < 0 | zf > Lz) = NaN;                       % curve only inside the core
+                    plot(ax, tf, zf, '-', 'Color',0.7*cm(m,:), 'LineWidth',1.5, 'HandleVisibility','off')
+                    if fk == "perLevel"
+                        plot(ax, t0, 0, 'o', 'MarkerSize',8, 'MarkerFaceColor',cm(m,:), 'MarkerEdgeColor','k', ...
+                            'HandleVisibility','off')
+                    end
+                end
+            end
+            set(ax, 'FontSize',alFs);  grid(ax,'on');  box(ax,'on')
+            xlabel(ax, 't [min]');  ylabel(ax, "z [cm] (" + src + ")")
+            ylim(ax, [0 Lz]);  xlim(ax, [0 inf])
+            if ~isempty(hh), legend(ax, hh, 'Location','northwest', 'FontSize',alFs-4); end
+            switch fk                                % fit parameters in the title (no vertical lines)
+                case "joint1", title(ax, sprintf('one origin: t_0 = %.1f min, v = %.3g cm/min, K_L = %.3g cm^2/min', ...
+                        J.t0_joint1(1), J.v_joint1(1), J.KL_joint1(1)), 'FontWeight','normal', 'FontSize',alFs-2)
+                case "joint2", title(ax, sprintf('two origins: t_{0c} = %.1f, t_{0s} = %.1f min, v = %.3g cm/min, K_L = %.3g cm^2/min', ...
+                        J.t0c_joint2(1), J.t0s_joint2(1), J.v_joint2(1), J.KL_joint2(1)), 'FontWeight','normal', 'FontSize',alFs-2)
+            end
+            saveFigBoth(fig, exportPath, sprintf('arrLevels_%s_%s_%s_%s%s', fk, src, expKeys(i), ds, var), closeAfterSave)
+      end   % fk
+    end
+  end
+end
 %% 4) MFM analog BTC
 
 for ds = dataSources
@@ -2454,6 +2930,81 @@ for ds = "conc"
             strrep(caseNames(c), '-', ''), ds), closeAfterSave)
     end
   end   % src
+end
+
+%% 8i) KL bars, XCT 1D profile at theta = rsRot vs XCT MFM, one narrow figure per case (bars close to the y axis)
+% Same values as 8h (profile K_L from the W_40-60 width at theta = rsRot +/- rsTol, centre in rsZD, rsStat
+% over the selected frames; XCT MFM K_L from mfmKL), drawn as two adjacent bars in a narrow figure with
+% almost no gap between the y axis and the bars (bar width i8BarW, x limits i8Pad around the bars).
+% All four cases share the same y limits; grid position (row 1 = high Pe, col 1 = low M) in the file name.
+
+% frame settings rsRot, rsTol, rsZD, rsPair, rsVar, rsStat: SETTINGS (same frame as the 8f-8h bars)
+i8Src    = "profile";             % XCT bar: "profile" (1D profile) | "contour" (2D contours)
+i8FigW   = 330;                   % figure width [px] (narrow)
+i8FigH   = 550;                   % figure height [px]
+i8BarW   = 0.9;                   % bar width (1 = bars touch each other)
+i8Pad    = 0.03;                  % gap between the y axis / right border and the outer bars [x units]
+i8Fs     = 20;                    % font size (ticks, labels, legend)
+i8Leg    = "first";               % legend: "all" | "first" (top-left case only) | "none"
+i8LegLoc = "northoutside";        % legend position (outside: the axes are narrow)
+i8YLim   = [];                    % common y limits; [] = 0 to 1.1 x max over the four cases
+tagW8i   = sprintf('%02d_%02d', round(100*rsPair));
+cases8i  = {"XCT-loM-loPe", "P725", "Q1", [2 1]; ...
+            "XCT-loM-hiPe", "P725", "Q5", [1 1]; ...
+            "XCT-hiM-loPe", "P900", "Q1", [2 2]; ...
+            "XCT-hiM-hiPe", "P900", "Q5", [1 2]};
+
+for ds = "conc"
+    S = srcSpec(i8Src, tXcolP, tXcolC, tXklP, tXklC);
+    names8i = [S.legName + sprintf(" (\\theta = %d°)", rsRot), "XCT MFM"];
+    cols8i  = [S.col; 0.35 0.35 0.35];
+    nC = size(cases8i,1);
+    KL = nan(nC,2);  dKL = nan(nC,2);
+    for c = 1:nC
+        i = find(contains(expKeys, "_" + cases8i{c,2} + "_") & contains(expKeys, "_" + cases8i{c,3} + "_"), 1);
+        if isempty(i), warning('8i: no experiment for %s', cases8i{c,1}); continue, end
+        Tk = klAllFrames(expCTDataAll{i}, filedataExpAll{i}, hasPost(i), ds, rsVar, rsPair);
+        if ~isempty(Tk)
+            Ts = Tk(rotZDselSrc(Tk, S.sel, rsRot, rsTol, rsZD), :);
+            if height(Ts) > 0
+                [KL(c,1), dKL(c,1)] = aggKL(Ts.("KL_" + S.tag + "_" + tagW8i + "_cm2min"), ...
+                    Ts.("dKL_" + S.tag + "_" + tagW8i + "_cm2min"), rsStat);
+            end
+        end
+        [KL(c,2), dKL(c,2)] = mfmKL(MFM_CT_DataAll{i}.(ds));
+    end
+    dKL(~isfinite(dKL)) = 0;
+    caseNames = string(cases8i(:,1));
+    T8i = table(caseNames, KL(:,1), dKL(:,1), KL(:,2), dKL(:,2), KL(:,1)./KL(:,2), ...
+        'VariableNames', {'case','KL_XCT','dKL_XCT','KL_MFM_XCT','dKL_MFM_XCT','ratio_XCT_MFM'});
+    fprintf('\n8i) KL [cm2/min], XCT %s (theta = %g deg) vs XCT MFM (%s):\n', S.name, rsRot, ds);  disp(T8i)
+
+    yl = i8YLim;
+    if isempty(yl)
+        yMax = 1.1*max(KL(:) + dKL(:), [], 'omitnan');  if ~(isfinite(yMax) && yMax > 0), yMax = 1; end
+        yl = [0 yMax];
+    end
+    for c = 1:nC
+        pos = cases8i{c,4};
+        fig = figure('Position',[100 100 i8FigW i8FigH], 'NumberTitle','off', ...
+            'Name', sprintf('KL bars, %s, theta = %d deg, %s vs MFM (%s)', caseNames(c), rsRot, S.name, ds));
+        ax = axes(fig);  hold(ax,'on');  hb = gobjects(1,2);
+        for s = 1:2                                            % one bar per source, adjacent
+            hb(s) = bar(ax, s, KL(c,s), i8BarW, 'FaceColor',cols8i(s,:), 'EdgeColor','none', ...
+                'DisplayName', names8i(s));
+            errorbar(ax, s, KL(c,s), dKL(c,s), 'k', 'LineStyle','none', 'LineWidth',1.2, 'CapSize',8, ...
+                'HandleVisibility','off')
+        end
+        xlim(ax, [1 - i8BarW/2 - i8Pad, 2 + i8BarW/2 + i8Pad]);   % bars almost touching the y axis
+        ylim(ax, yl);  set(ax, 'XTick',[], 'FontSize',i8Fs, 'LabelFontSizeMultiplier',1);
+        grid(ax,'on');  box(ax,'on')
+        ylabel(ax, 'K_L [cm^2/min]', 'FontSize',i8Fs)
+        if i8Leg == "all" || (i8Leg == "first" && isequal(pos, [1 1]))
+            legend(ax, hb, 'Location',char(i8LegLoc), 'FontSize',i8Fs-6, 'Interpreter','tex')
+        end
+        saveFigBoth(fig, exportPath, sprintf('KL_bars_rot%d_%s_vsMFM_narrow_%d-%d_%s_%s', rsRot, S.file, pos(1), pos(2), ...
+            strrep(caseNames(c), '-', ''), ds), closeAfterSave)
+    end
 end
 %% 9) Front tilt and shape diagnostics
 
