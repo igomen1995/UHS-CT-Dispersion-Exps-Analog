@@ -2006,6 +2006,103 @@ for ds = "conc"
   end   % src
 end
 
+%% 7h) Front width and KL vs front position z_D (C = 0.5), with the theta = rsRot frame (red circle), profile and contours as two variants
+% Same frames, colours, fonts and red circle as sections 7d / 7f, but x = front position z_D of the
+% C = 0.5 level in each frame (profile: zD_center_C50 = profile C = 0.5 crossing; contours:
+% zD_center_cont = C = 0.5 contour centre), instead of t_D.
+%   Figure 1: width \Delta z_D of the level pair rsPair (as 7d) vs z_D,C=0.5
+%   Figure 2: K_L from that width (as 7f, KL = W^2/(4 k^2 tau)) vs z_D,C=0.5
+% Red circle: the frame of the KL-by-method value of 8f-8h (rotPos = rsRot +/- rsTol, centre closest
+% to zD = 0.5 within rsZD, rotZDselSrc), drawn on top of all dots.
+% Settings rsRot, rsTol, rsZD, rsPair, rsVar, rsStat: SETTINGS (same frame as the 8f-8h bars).
+
+zw7hPair   = rsPair;             % level pair of the width (same as the bar)
+zw7hVar    = rsVar;              % "_xtrim" or "" (same as the bar)
+zw7hXLim   = [0 1];              % x limits, z_D of C = 0.5 ([] = auto)
+zw7hYLimW  = [0 0.5];            % y limits of the width figure (zD units; [] = auto)
+zw7hYLimK  = [];                 % y limits of the KL figure ([] = auto, e.g. [0 2])
+zw7hLogK   = false;              % log K_L axis
+fs7hAx     = 20;                 % font size: tick labels
+fs7hLbl    = 24;                 % font size: axis labels
+fs7hLeg    = 20;                 % font size: legend
+mk7h       = 120;                % marker size (dots and red circle)
+alpha7h    = 0.5;                % face transparency of the dots
+legMk7h    = 12;                 % marker size in the legend [points]
+colBar7h   = [0.85 0 0];         % colour of the red circle
+tagW7h     = sprintf('%02d_%02d', round(100*zw7hPair));
+pairLbl7h  = sprintf('%d-%d', round(100*zw7hPair));
+
+for ds = "conc"
+  for src = plotSrc                                   % profile and contours as two variants
+    S = srcSpec(src, tXcolP, tXcolC, tXklP, tXklC);
+    wField = S.wPre + tagW7h + zw7hVar;               % width column of varsAll (zD units)
+    for what = ["width","KL"]
+        figName = sprintf('%s %s vs z_D(C = 0.5), %s, with the theta = %d deg frame (%s%s)', ...
+            what, pairLbl7h, S.name, rsRot, ds, zw7hVar);
+        fig = figure('Position',[100 100 1000 650], 'Name',figName, 'NumberTitle','off');
+        ax  = axes(fig);  hold(ax,'on')
+        hLeg = gobjects(0);  hBar = gobjects(0);  hRed = gobjects(0);  rows7h = {};
+
+        for i = 1:nExp
+            Tk = klAllFrames(expCTDataAll{i}, filedataExpAll{i}, hasPost(i), ds, zw7hVar, zw7hPair);
+            if isempty(Tk), continue, end
+            vars = expCTDataAll{i}.varsAll.(ds);
+            x = Tk.(S.zc);                                % front position z_D of C = 0.5, this source
+            if what == "width"
+                if ~ismember(wField, string(vars.Properties.VariableNames)), continue, end
+                y = abs(vars.(wField)(Tk.frame));  dy = nan(size(y));
+            else
+                y  = Tk.("KL_"  + S.tag + "_" + tagW7h + "_cm2min");
+                dy = Tk.("dKL_" + S.tag + "_" + tagW7h + "_cm2min");
+            end
+            ok = isfinite(x) & isfinite(y) & y > 0;
+            if ~any(ok), continue, end
+            scatter(ax, x(ok), y(ok), mk7h, expCol(i,:), 'o', 'filled', ...
+                'MarkerEdgeColor',0.6*expCol(i,:), 'LineWidth',0.5, ...
+                'MarkerFaceAlpha',alpha7h, 'MarkerEdgeAlpha',min(1, alpha7h + 0.3), 'HandleVisibility','off')
+            hLeg(end+1) = plot(ax, NaN, NaN, 'o', 'LineStyle','none', 'MarkerSize',legMk7h, ...
+                'MarkerFaceColor',expCol(i,:), 'MarkerEdgeColor',0.6*expCol(i,:), 'DisplayName', expName(i)); %#ok<SAGROW>
+
+            % frame of the KL-by-method bar (same selection as 7d / 7f / 8f)
+            sel = rotZDselSrc(Tk, S.sel, rsRot, rsTol, rsZD) & ok;
+            if ~any(sel), continue, end
+            if what == "KL", [yb, dyb] = aggKL(y(sel), dy(sel), rsStat); else, yb = mean(y(sel)); dyb = NaN; end
+            xb = mean(x(sel));
+            hRed(end+1) = scatter(ax, xb, yb, mk7h, 'o', 'MarkerEdgeColor',colBar7h, 'MarkerFaceColor','none', ...
+                'LineWidth',2.5, 'HandleVisibility','off'); %#ok<SAGROW>
+            if isempty(hBar)
+                hBar = plot(ax, NaN, NaN, 'o', 'LineStyle','none', 'MarkerSize',legMk7h, ...
+                    'MarkerEdgeColor',colBar7h, 'MarkerFaceColor','none', 'LineWidth',2.5, ...
+                    'DisplayName', sprintf('\\theta = %d°', rsRot));
+            end
+            rows7h{end+1,1} = table(expName(i), nnz(sel), xb, mean(Tk.tDtotal(sel)), yb, dyb, ...
+                'VariableNames', {'experiment','nFrames','zD_C50','tD_total', char(what), ['d' char(what)]}); %#ok<SAGROW>
+        end
+        if ~isempty(hRed), uistack(hRed, 'top'); end
+        if isempty(hLeg), close(fig); continue, end
+
+        set(ax, 'FontSize',fs7hAx, 'LabelFontSizeMultiplier',1, 'TitleFontSizeMultiplier',1)
+        xlabel(ax, 'z_{D} (C_1 = 0.5) [-]', 'FontSize',fs7hLbl)
+        if isempty(zw7hXLim), xlim(ax, [0 1]), else, xlim(ax, zw7hXLim), end
+        if what == "width"
+            ylabel(ax, "\Deltaz_{D," + pairLbl7h + "}, " + S.name + " [-]", 'FontSize',fs7hLbl)
+            if isempty(zw7hYLimW), ylim(ax, [0 inf]), else, ylim(ax, zw7hYLimW), end
+        else
+            ylabel(ax, sprintf('K_L from W_{%s}, %s [cm^2/min]', pairLbl7h, S.name), 'FontSize',fs7hLbl)
+            if zw7hLogK, set(ax, 'YScale','log'); end
+            if ~isempty(zw7hYLimK), ylim(ax, zw7hYLimK); end
+        end
+        grid(ax,'on');  box(ax,'on')
+        legend(ax, [hLeg hBar], 'Location','northeast', 'FontSize',fs7hLeg, 'Interpreter','tex')
+        if ~isempty(rows7h)
+            fprintf('\n7h) %s at the theta = %g deg frame, %s, vs z_D(C = 0.5):\n', what, rsRot, S.name);
+            disp(vertcat(rows7h{:}))
+        end
+        saveFigBoth(fig, exportPath, sprintf('%s_vs_zDC50_W%s_%s_%s%s_rot%d', ...
+            what, tagW7h, S.file, ds, zw7hVar, rsRot), closeAfterSave)
+    end   % what
+  end   % src
+end
 %% 8) Measured front envelope, all experiments together, profile and contours as two variants
 % front centre (C = 0.5) +/- half width per scan; legend XCT-loM-hiPe etc. (expName, expCol)
 
